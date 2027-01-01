@@ -1130,11 +1130,110 @@
   }
   const screen = $("#screen"),
     overlay = $("#overlay");
+  let toastLayoutFrame = 0;
+  function clearToastFit() {
+    for (const view of document.querySelectorAll(".view.toast-fitted")) {
+      view.classList.remove("toast-fitted");
+      view.style.removeProperty("--toast-scale");
+      view.style.removeProperty("margin-bottom");
+    }
+  }
+  function layoutToast() {
+    const t = $("#toast");
+    const spacer = $("#toast-spacer");
+    if (!t || !spacer) return;
+    clearToastFit();
+    overlay.classList.remove("toast-reserved");
+    if (t.hidden) {
+      spacer.hidden = true;
+      return;
+    }
+    const app = $("#app");
+    const ar = app.getBoundingClientRect();
+    t.style.maxWidth = Math.min(innerWidth, ar.width) - 20 + "px";
+    t.style.top = "0px";
+    const tr = t.getBoundingClientRect();
+    const space = Math.ceil(tr.height) + 8;
+
+    if (!overlay.hidden) {
+      spacer.hidden = true;
+      overlay.style.setProperty("--toast-space", space + "px");
+      overlay.classList.add("toast-reserved");
+      const or = overlay.getBoundingClientRect();
+      const pad = parseFloat(getComputedStyle(overlay).paddingTop) || 0;
+      t.style.top = Math.round(or.top + pad - space + 4) + "px";
+    } else {
+      spacer.hidden = false;
+      spacer.style.height = space + "px";
+      const sr = spacer.getBoundingClientRect();
+      t.style.top = Math.round(sr.top + 4) + "px";
+
+      const view = screen.querySelector(".view");
+      if (view && !document.documentElement.classList.contains("keyboard-open")) {
+        const vr = view.getBoundingClientRect();
+        const screenRect = screen.getBoundingClientRect();
+        let bottom = vr.top;
+        for (const child of view.children) {
+          if (!child.getClientRects().length) continue;
+          const cs = getComputedStyle(child);
+          if (cs.position === "fixed" || cs.position === "absolute") continue;
+          bottom = Math.max(bottom, child.getBoundingClientRect().bottom);
+        }
+        const contentHeight = bottom - vr.top;
+        const available = screen.clientHeight - Math.max(0, vr.top - screenRect.top + screen.scrollTop) - 3;
+        if (contentHeight > available && available > 0) {
+          if (screen.scrollTop !== 0) screen.scrollTop = 0;
+          const scale = Math.max(0.1, available / contentHeight);
+          view.style.setProperty("--toast-scale", String(scale));
+          view.classList.add("toast-fitted");
+          const occupied = contentHeight * scale;
+          view.style.marginBottom = Math.min(0, occupied - view.offsetHeight) + "px";
+        }
+      }
+    }
+    t.style.left = Math.round(ar.left + (ar.width - t.getBoundingClientRect().width) / 2) + "px";
+  }
+  function scheduleToastLayout() {
+    cancelAnimationFrame(toastLayoutFrame);
+    toastLayoutFrame = requestAnimationFrame(() => {
+      if (!$("#toast").hidden || document.querySelector(".view.toast-fitted") || !$("#toast-spacer").hidden || overlay.classList.contains("toast-reserved"))
+        layoutToast();
+    });
+  }
   function toast(t) {
     clearTimeout(toastTimer);
     $("#toast").textContent = t;
     $("#toast").hidden = false;
-    toastTimer = setTimeout(() => ($("#toast").hidden = true), 3300);
+    layoutToast();
+    scheduleToastLayout();
+    toastTimer = setTimeout(() => {
+      $("#toast").hidden = true;
+      layoutToast();
+    }, 3300);
+  }
+  const toastObserver = new MutationObserver(() => {
+    if (!$("#toast").hidden || overlay.classList.contains("toast-reserved") || !$("#toast-spacer").hidden)
+      scheduleToastLayout();
+  });
+  toastObserver.observe(screen, { childList: true });
+  toastObserver.observe(overlay, { attributes: true, attributeFilter: ["hidden"], childList: true });
+  toastObserver.observe($("#toast"), { childList: true, subtree: true });
+  window.addEventListener("resize", () => {
+    if (!$("#toast").hidden) scheduleToastLayout();
+  });
+  if (document.fonts) document.fonts.ready.then(() => {
+    if (!$("#toast").hidden) scheduleToastLayout();
+  });
+  if (window.ResizeObserver) {
+    let lastToastSize = "";
+    const toastResize = new ResizeObserver(() => {
+      const size = screen.clientWidth + "x" + screen.clientHeight + ":" + $("#toast").offsetHeight;
+      if (size === lastToastSize) return;
+      lastToastSize = size;
+      if (!$("#toast").hidden) scheduleToastLayout();
+    });
+    toastResize.observe(screen);
+    toastResize.observe($("#toast"));
   }
   let storageWarning = false;
   function save() {
